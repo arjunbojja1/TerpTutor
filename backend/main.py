@@ -19,11 +19,15 @@ load_dotenv()
 # ---------------------------------------------------------------------------
 
 BASE_URL = "https://bakalian.cs.umd.edu/cmsc330"
+SLIDES_URL = "https://bakalian.cs.umd.edu/cmsc330/slides"
 ALLOWED_DOMAIN = "bakalian.cs.umd.edu"
 MAX_DEPTH = 2
 
-# Populated at startup; tests may seed this directly via conftest.py
-NOTES: dict[str, str] = {}
+# {url: (source_weight, text)}
+# source_weight=2 → from slides table (gold standard)
+# source_weight=1 → from general BFS crawl
+# Tests seed this via tests/conftest.py; never written to by the endpoint.
+NOTES: dict[str, tuple[int, str]] = {}
 
 # ---------------------------------------------------------------------------
 # Ingestion helpers
@@ -35,26 +39,117 @@ def clean_text(raw: str) -> str:
     return re.sub(r"\s+", " ", raw).strip()
 
 
-def _extract_links(soup: BeautifulSoup, current_url: str, visited: set[str]) -> list[str]:
-    links: list[str] = []
-    for a in soup.find_all("a", href=True):
-        href = urljoin(current_url, a["href"])
-        parsed = urlparse(href)
-        # Drop fragments so /page and /page#section are the same URL
-        clean = parsed._replace(fragment="").geturl()
-        if parsed.netloc == ALLOWED_DOMAIN and clean not in visited:
-            links.append(clean)
-    return links
+def _is_content_link(link_text: str) -> bool:
+    """
+    True if a table cell's link text indicates course content worth following.
+    Accepts explicit slide/link labels and topic names (≥4 chars, non-numeric).
+    """
+    text = link_text.strip()
+    if not text:
+        return False
+    if text.lower() in {"link", "slides", "pdf", "notes"}:
+        return True
+    # Topic names: "OCaml Basics", "Tail Recursion", "Regular Expressions", etc.
+    return len(text) >= 4 and not text.replace(" ", "").isdigit()
 
 
-def scrape_site() -> dict[str, str]:
-    """BFS crawl of BASE_URL up to MAX_DEPTH; returns {url: clean_text}."""
+def _fetch_page_text(session: requests.Session, url: str) -> str:
+    """Fetch an HTML page, prefer <main>/<article> content, strip chrome."""
+    resp = session.get(url, timeout=10)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+    content = soup.find("main") or soup.find("article") or soup.find("body")
+    for tag in (content or soup)(["script", "style", "nav", "footer", "header", "aside"]):
+        tag.decompose()
+    return clean_text((content or soup).get_text(separator=" "))
+
+
+def _fetch_pdf_text(session: requests.Session, url: str) -> str:
+    """Download a PDF and extract all text via PyMuPDF."""
+    resp = session.get(url, timeout=15)
+    resp.raise_for_status()
+    doc = fitz.open(stream=io.BytesIO(resp.content), filetype="pdf")
+    text = clean_text(" ".join(page.get_text() for page in doc))
+    doc.close()
+    return text
+
+
+def scrape_site() -> dict[str, tuple[int, str]]:
+    """
+    Two-phase crawl.
+
+    Phase 1 — slides table (weight=2):
+      Fetch SLIDES_URL, walk every <table> → <tr> → <a>, follow any link whose
+      text is "Link", "Slides", or a topic name.  PDFs are extracted via
+      PyMuPDF; HTML sub-pages are scraped for their <main> body.
+
+    Phase 2 — general BFS from BASE_URL (weight=1):
+      Standard depth-limited crawl; URLs already visited in Phase 1 are skipped
+      so their high-priority weight is preserved.
+
+    Returns {url: (source_weight, text)}.
+    """
     visited: set[str] = set()
-    notes: dict[str, str] = {}
-    queue: list[tuple[str, int]] = [(BASE_URL, 0)]
-
+    notes: dict[str, tuple[int, str]] = {}
     session = requests.Session()
     session.headers["User-Agent"] = "TerpTutor/1.0"
+
+    # ── Phase 1: slides table ────────────────────────────────────────────────
+    slides_count = 0
+    try:
+        resp = session.get(SLIDES_URL, timeout=10)
+        resp.raise_for_status()
+        visited.add(SLIDES_URL)
+
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        # Keep a condensed version of the slides index page itself
+        for tag in soup(["script", "style", "nav", "footer", "head"]):
+            tag.decompose()
+        page_text = clean_text(soup.get_text(separator=" "))
+        if page_text:
+            notes[SLIDES_URL] = (2, page_text)
+
+        # Collect content links from all table rows (deduplicated, order-stable)
+        seen_table_urls: set[str] = set()
+        table_urls: list[str] = []
+        for table in soup.find_all("table"):
+            for tr in table.find_all("tr"):
+                for a in tr.find_all("a", href=True):
+                    if not _is_content_link(a.get_text(strip=True)):
+                        continue
+                    href = urljoin(SLIDES_URL, a["href"])
+                    parsed = urlparse(href)
+                    canonical = parsed._replace(fragment="").geturl()
+                    if parsed.netloc == ALLOWED_DOMAIN and canonical not in seen_table_urls:
+                        seen_table_urls.add(canonical)
+                        table_urls.append(canonical)
+
+        for url in table_urls:
+            if url in visited:
+                continue
+            visited.add(url)
+            try:
+                if url.lower().endswith(".pdf"):
+                    text = _fetch_pdf_text(session, url)
+                    print(f"[scraper] slides PDF     — {url} ({len(text)} chars)")
+                else:
+                    text = _fetch_page_text(session, url)
+                    print(f"[scraper] slides subpage — {url} ({len(text)} chars)")
+
+                if text:
+                    notes[url] = (2, text)
+                    slides_count += 1
+            except Exception as exc:
+                print(f"[scraper] SKIP {url}: {exc}")
+
+    except Exception as exc:
+        print(f"[scraper] SKIP slides page: {exc}")
+
+    print(f"[startup] Successfully ingested {slides_count} technical modules from the Slides table.")
+
+    # ── Phase 2: general BFS from homepage ──────────────────────────────────
+    queue: list[tuple[str, int]] = [(BASE_URL, 0)]
 
     while queue:
         url, depth = queue.pop(0)
@@ -64,27 +159,28 @@ def scrape_site() -> dict[str, str]:
 
         try:
             if url.lower().endswith(".pdf"):
-                resp = session.get(url, timeout=15)
-                resp.raise_for_status()
-                doc = fitz.open(stream=io.BytesIO(resp.content), filetype="pdf")
-                text = clean_text(" ".join(page.get_text() for page in doc))
-                doc.close()
+                text = _fetch_pdf_text(session, url)
+                print(f"[scraper] general PDF  depth={depth} — {url} ({len(text)} chars)")
             else:
                 resp = session.get(url, timeout=10)
                 resp.raise_for_status()
                 soup = BeautifulSoup(resp.text, "html.parser")
+
+                if depth < MAX_DEPTH:
+                    for a in soup.find_all("a", href=True):
+                        href = urljoin(url, a["href"])
+                        parsed = urlparse(href)
+                        canonical = parsed._replace(fragment="").geturl()
+                        if parsed.netloc == ALLOWED_DOMAIN and canonical not in visited:
+                            queue.append((canonical, depth + 1))
+
                 for tag in soup(["script", "style", "nav", "footer", "head"]):
                     tag.decompose()
                 text = clean_text(soup.get_text(separator=" "))
-
-                if depth < MAX_DEPTH:
-                    for link in _extract_links(soup, url, visited):
-                        queue.append((link, depth + 1))
+                print(f"[scraper] general page depth={depth} — {url} ({len(text)} chars)")
 
             if text:
-                notes[url] = text
-                print(f"[scraper] depth={depth} — {url} ({len(text)} chars)")
-
+                notes[url] = (1, text)
         except Exception as exc:
             print(f"[scraper] SKIP {url}: {exc}")
 
@@ -99,9 +195,9 @@ def scrape_site() -> dict[str, str]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global NOTES
-    print(f"[startup] Crawling {BASE_URL} (max depth {MAX_DEPTH})…")
+    print(f"[startup] Crawling CMSC330 site (slides-first, max depth {MAX_DEPTH})…")
     NOTES = scrape_site()
-    print(f"[startup] Done — {len(NOTES)} pages/PDFs indexed.")
+    print(f"[startup] Done — {len(NOTES)} total pages/PDFs indexed.")
     yield
 
 
@@ -143,16 +239,16 @@ def retrieve(question: str) -> str:
     if not tokens:
         return ""
 
-    scores: list[tuple[int, str]] = []
-    for text in NOTES.values():
+    scores: list[tuple[float, str]] = []
+    for source_weight, text in NOTES.values():
         haystack = text.lower()
-        score = sum(1 for t in tokens if t in haystack)
-        if score > 0:
-            scores.append((score, text))
+        keyword_score = sum(1 for t in tokens if t in haystack)
+        if keyword_score > 0:
+            # Slides-table content (weight=2) floats above general crawl (weight=1)
+            scores.append((keyword_score * source_weight, text))
 
     scores.sort(key=lambda x: x[0], reverse=True)
-    # Cap each chunk to stay within Claude's token budget
-    top = [text[:3000] for _, text in scores[:2]]
+    top = [text[:3000] for _, text in scores[:4]]
     return "\n\n---\n\n".join(top)
 
 
