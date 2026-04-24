@@ -1,5 +1,7 @@
 # TerpTutor: Campus Intelligence MVP
 
+## Disclaimer: Class resources have not been pushed to the public github, each user has to add their own resources 
+
 **TerpTutor** is a campus-focused AI study assistant for the University of Maryland environment. The app combines a FastAPI backend with a React + Vite frontend and is built to provide conceptual guidance from course materials while avoiding direct answers that encourage academic dishonesty.
 
 ## Project structure
