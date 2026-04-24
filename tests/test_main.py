@@ -31,3 +31,72 @@ def test_retrieve_strips_punctuation():
 
 def test_retrieve_returns_string():
     assert isinstance(retrieve("algorithms sorting"), str)
+
+
+# ---------------------------------------------------------------------------
+# POST /ask endpoint
+# ---------------------------------------------------------------------------
+
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+
+from backend.main import app
+
+_client = TestClient(app)
+
+
+def _mock_response(text: str) -> MagicMock:
+    mock = MagicMock()
+    mock.content = [MagicMock(text=text)]
+    return mock
+
+
+def test_ask_returns_200_with_answer_field():
+    with patch(
+        "backend.main.anthropic_client.messages.create",
+        return_value=_mock_response("TCP/IP overview."),
+    ):
+        resp = _client.post("/ask", json={"question": "What is TCP/IP?"})
+    assert resp.status_code == 200
+    assert resp.json() == {"answer": "TCP/IP overview."}
+
+
+def test_ask_rejects_empty_question():
+    resp = _client.post("/ask", json={"question": ""})
+    assert resp.status_code == 422
+
+
+def test_ask_rejects_question_over_500_chars():
+    resp = _client.post("/ask", json={"question": "a" * 501})
+    assert resp.status_code == 422
+
+
+def test_ask_injects_retrieved_context_into_claude_call():
+    captured: list[dict] = []
+
+    def capture(**kwargs):
+        captured.append(kwargs)
+        return _mock_response("hint only")
+
+    with patch("backend.main.anthropic_client.messages.create", side_effect=capture):
+        _client.post("/ask", json={"question": "What is TCP/IP?"})
+
+    assert len(captured) == 1
+    user_content = captured[0]["messages"][0]["content"]
+    assert "Context:" in user_content
+    assert any(term in user_content for term in ["TCP", "OSI", "routing", "DNS"])
+
+
+def test_ask_sends_empty_context_marker_when_no_match():
+    captured: list[dict] = []
+
+    def capture(**kwargs):
+        captured.append(kwargs)
+        return _mock_response("not covered")
+
+    with patch("backend.main.anthropic_client.messages.create", side_effect=capture):
+        _client.post("/ask", json={"question": "zxqwerty gibberish foobar"})
+
+    user_content = captured[0]["messages"][0]["content"]
+    assert "(none)" in user_content
