@@ -7,9 +7,12 @@ name = "pypi"
 fastapi = "*"
 pydantic = "*"
 uvicorn = {extras = ["standard"], version = "*"}
-
+anthropic = "*"
+python-dotenv = "*"
 
 [dev-packages]
+pytest = "*"
+httpx = "*"
 
 [requires]
 python_version = "3.13"
