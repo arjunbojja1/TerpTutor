@@ -72,7 +72,7 @@ def test_ask_rejects_question_over_500_chars():
     assert resp.status_code == 422
 
 
-def test_ask_injects_retrieved_context_into_claude_call():
+def test_ask_injects_retrieved_context_into_system_prompt():
     captured: list[dict] = []
 
     def capture(**kwargs):
@@ -83,9 +83,11 @@ def test_ask_injects_retrieved_context_into_claude_call():
         _client.post("/ask", json={"question": "What is TCP/IP?"})
 
     assert len(captured) == 1
-    user_content = captured[0]["messages"][0]["content"]
-    assert "Context:" in user_content
-    assert any(term in user_content for term in ["TCP", "OSI", "routing", "DNS"])
+    system = captured[0]["system"]
+    assert "<class_materials>" in system
+    assert any(term in system for term in ["TCP", "OSI", "routing", "DNS"])
+    # User turn should be the bare question only
+    assert captured[0]["messages"][0]["content"] == "What is TCP/IP?"
 
 
 def test_ask_sends_empty_context_marker_when_no_match():
@@ -98,5 +100,5 @@ def test_ask_sends_empty_context_marker_when_no_match():
     with patch("backend.main.anthropic_client.messages.create", side_effect=capture):
         _client.post("/ask", json={"question": "zxqwerty gibberish foobar"})
 
-    user_content = captured[0]["messages"][0]["content"]
-    assert "(none)" in user_content
+    system = captured[0]["system"]
+    assert "(none)" in system
