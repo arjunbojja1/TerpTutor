@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help setup setup-backend setup-frontend dev dev-backend dev-frontend lint build smoke
+.PHONY: help setup setup-backend setup-frontend dev dev-backend dev-frontend lint build smoke test
 
 help:
 	@echo "Available commands:"
@@ -11,6 +11,7 @@ help:
 	@echo "  make lint          # Run frontend lint"
 	@echo "  make build         # Build frontend for production"
 	@echo "  make smoke         # Run basic backend compile check"
+	@echo "  make test          # Run backend tests"
 
 setup: setup-backend setup-frontend
 
@@ -39,3 +40,6 @@ build:
 
 smoke:
 	pipenv run python -m compileall backend
+
+test:
+	pipenv run pytest
