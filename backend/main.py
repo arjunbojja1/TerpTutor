@@ -1,6 +1,12 @@
-import os
+import io
+import re
+from contextlib import asynccontextmanager
+from urllib.parse import urljoin, urlparse
 
 import anthropic
+import fitz  # PyMuPDF
+import requests
+from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,7 +14,98 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 
-app = FastAPI(title="TerpTutor API", version="1.0.0")
+# ---------------------------------------------------------------------------
+# Scraper config
+# ---------------------------------------------------------------------------
+
+BASE_URL = "https://bakalian.cs.umd.edu/cmsc330"
+ALLOWED_DOMAIN = "bakalian.cs.umd.edu"
+MAX_DEPTH = 2
+
+# Populated at startup; tests may seed this directly via conftest.py
+NOTES: dict[str, str] = {}
+
+# ---------------------------------------------------------------------------
+# Ingestion helpers
+# ---------------------------------------------------------------------------
+
+
+def clean_text(raw: str) -> str:
+    """Collapse all whitespace runs to a single space."""
+    return re.sub(r"\s+", " ", raw).strip()
+
+
+def _extract_links(soup: BeautifulSoup, current_url: str, visited: set[str]) -> list[str]:
+    links: list[str] = []
+    for a in soup.find_all("a", href=True):
+        href = urljoin(current_url, a["href"])
+        parsed = urlparse(href)
+        # Drop fragments so /page and /page#section are the same URL
+        clean = parsed._replace(fragment="").geturl()
+        if parsed.netloc == ALLOWED_DOMAIN and clean not in visited:
+            links.append(clean)
+    return links
+
+
+def scrape_site() -> dict[str, str]:
+    """BFS crawl of BASE_URL up to MAX_DEPTH; returns {url: clean_text}."""
+    visited: set[str] = set()
+    notes: dict[str, str] = {}
+    queue: list[tuple[str, int]] = [(BASE_URL, 0)]
+
+    session = requests.Session()
+    session.headers["User-Agent"] = "TerpTutor/1.0"
+
+    while queue:
+        url, depth = queue.pop(0)
+        if url in visited or depth > MAX_DEPTH:
+            continue
+        visited.add(url)
+
+        try:
+            if url.lower().endswith(".pdf"):
+                resp = session.get(url, timeout=15)
+                resp.raise_for_status()
+                doc = fitz.open(stream=io.BytesIO(resp.content), filetype="pdf")
+                text = clean_text(" ".join(page.get_text() for page in doc))
+                doc.close()
+            else:
+                resp = session.get(url, timeout=10)
+                resp.raise_for_status()
+                soup = BeautifulSoup(resp.text, "html.parser")
+                for tag in soup(["script", "style", "nav", "footer", "head"]):
+                    tag.decompose()
+                text = clean_text(soup.get_text(separator=" "))
+
+                if depth < MAX_DEPTH:
+                    for link in _extract_links(soup, url, visited):
+                        queue.append((link, depth + 1))
+
+            if text:
+                notes[url] = text
+                print(f"[scraper] depth={depth} — {url} ({len(text)} chars)")
+
+        except Exception as exc:
+            print(f"[scraper] SKIP {url}: {exc}")
+
+    return notes
+
+
+# ---------------------------------------------------------------------------
+# FastAPI app
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global NOTES
+    print(f"[startup] Crawling {BASE_URL} (max depth {MAX_DEPTH})…")
+    NOTES = scrape_site()
+    print(f"[startup] Done — {len(NOTES)} pages/PDFs indexed.")
+    yield
+
+
+app = FastAPI(title="TerpTutor API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -23,47 +120,9 @@ app.add_middleware(
 
 anthropic_client = anthropic.Anthropic()
 
-NOTES: dict[str, str] = {
-    "networking": (
-        "TCP/IP is the foundational protocol suite for internet communication. "
-        "The OSI model has seven layers: physical, data link, network, transport, "
-        "session, presentation, and application. "
-        "Routing determines the path packets take from source to destination using "
-        "algorithms like OSPF and BGP. "
-        "DNS translates human-readable domain names into IP addresses using a "
-        "hierarchical distributed system."
-    ),
-    "python": (
-        "Python is a dynamically typed, interpreted language known for its clean, "
-        "readable syntax. "
-        "Core data types include integers, floats, strings, lists, tuples, sets, "
-        "and dictionaries. "
-        "Functions are defined with the def keyword and support default arguments, "
-        "*args, and **kwargs. "
-        "List comprehensions provide a concise way to create lists: "
-        "[x * 2 for x in range(10)]."
-    ),
-    "privacy": (
-        "GDPR is a European regulation that governs how personal data is collected, "
-        "stored, and processed. "
-        "Data minimization means collecting only the data strictly necessary for a "
-        "stated, lawful purpose. "
-        "Encryption at rest protects stored data from unauthorized access if physical "
-        "storage media is compromised. "
-        "Users have the right to access, correct, and request deletion of their "
-        "personal data under modern privacy laws."
-    ),
-    "algorithms": (
-        "Big-O notation describes the worst-case time or space complexity of an "
-        "algorithm as input size grows. "
-        "Common sorting algorithms include bubble sort O(n^2), merge sort O(n log n), "
-        "and quicksort O(n log n) average case. "
-        "Recursion is a technique where a function calls itself with a smaller "
-        "subproblem until reaching a base case. "
-        "Binary search runs in O(log n) time by repeatedly halving the search space "
-        "on a sorted array."
-    ),
-}
+# ---------------------------------------------------------------------------
+# Retrieval
+# ---------------------------------------------------------------------------
 
 STOP_WORDS: frozenset[str] = frozenset({
     "is", "the", "a", "an", "what", "how", "does", "do", "are", "in",
@@ -74,6 +133,9 @@ STOP_WORDS: frozenset[str] = frozenset({
 
 
 def retrieve(question: str) -> str:
+    if not NOTES:
+        return ""
+
     tokens = {
         w.strip("?.,!;:") for w in question.lower().split()
         if w.strip("?.,!;:") not in STOP_WORDS and len(w.strip("?.,!;:")) > 1
@@ -82,19 +144,25 @@ def retrieve(question: str) -> str:
         return ""
 
     scores: list[tuple[int, str]] = []
-    for key, value in NOTES.items():
-        haystack = (key + " " + value).lower()
+    for text in NOTES.values():
+        haystack = text.lower()
         score = sum(1 for t in tokens if t in haystack)
         if score > 0:
-            scores.append((score, value))
+            scores.append((score, text))
 
     scores.sort(key=lambda x: x[0], reverse=True)
-    return "\n\n".join(text for _, text in scores[:2])
+    # Cap each chunk to stay within Claude's token budget
+    top = [text[:3000] for _, text in scores[:2]]
+    return "\n\n---\n\n".join(top)
 
+
+# ---------------------------------------------------------------------------
+# System prompt & endpoint
+# ---------------------------------------------------------------------------
 
 SYSTEM_PROMPT = (
-    "You are TerpTutor, a study assistant for university students.\n"
-    "You ONLY answer questions using the context provided below.\n"
+    "You are TerpTutor, a study assistant for CMSC330 at the University of Maryland.\n"
+    "You ONLY answer questions using the context from the course materials provided below.\n"
     "If the context is empty or the question is not addressed by the context, "
     'respond with exactly: "This is not covered in the provided class materials."\n'
     "If the user's message looks like a homework question, a request for a final "

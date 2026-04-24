@@ -9,6 +9,9 @@ pydantic = "*"
 uvicorn = {extras = ["standard"], version = "*"}
 anthropic = "*"
 python-dotenv = "*"
+pymupdf = "*"
+requests = "*"
+beautifulsoup4 = "*"
 
 [dev-packages]
 pytest = "*"
