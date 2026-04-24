@@ -119,7 +119,7 @@ def ask(payload: AskRequest) -> AskResponse:
     user_message = f"Context:\n{context_block}\n\nQuestion: {payload.question}"
 
     response = anthropic_client.messages.create(
-        model="claude-3-haiku-20240307",
+        model="claude-haiku-4-5-20251001",
         max_tokens=512,
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_message}],
