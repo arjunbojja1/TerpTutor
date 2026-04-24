@@ -1,117 +1,113 @@
-import { useEffect, useState } from 'react'
-import { getApiBaseUrl, getHealth, getHello, postEcho } from './api/client'
-import './App.css'
+import { useEffect, useRef, useState } from 'react'
+
+const API_URL = 'http://127.0.0.1:8000/ask'
 
 function App() {
-  const apiBaseUrl = getApiBaseUrl()
-  const [apiMessage, setApiMessage] = useState('Checking backend...')
-  const [echoInput, setEchoInput] = useState('hello')
-  const [echoResult, setEchoResult] = useState('')
-  const [echoError, setEchoError] = useState('')
+  const [messages, setMessages] = useState([
+    {
+      role: 'ai',
+      text: "Hi! I'm TerpTutor. Ask me anything about your course materials — networking, Python, privacy, or algorithms.",
+    },
+  ])
+  const [loading, setLoading] = useState(false)
+  const [inputValue, setInputValue] = useState('')
+  const bottomRef = useRef(null)
 
-  async function checkBackend() {
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, loading])
+
+  async function handleSubmit() {
+    const question = inputValue.trim()
+    if (!question || loading) return
+
+    setMessages((prev) => [...prev, { role: 'user', text: question }])
+    setInputValue('')
+    setLoading(true)
+
     try {
-      const [health, hello] = await Promise.all([getHealth(), getHello()])
-      setApiMessage(`${hello.message} (${health.status})`)
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question }),
+      })
+      const data = await res.json()
+      setMessages((prev) => [...prev, { role: 'ai', text: data.answer }])
     } catch {
-      setApiMessage(`Backend unavailable at ${getApiBaseUrl()}`)
+      setMessages((prev) => [
+        ...prev,
+        { role: 'ai', text: 'Error: could not reach the backend. Is it running?' },
+      ])
+    } finally {
+      setLoading(false)
     }
   }
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      checkBackend()
-    }, 0)
-
-    return () => clearTimeout(timer)
-  }, [])
-
-  async function sendEcho() {
-    const text = echoInput.trim()
-    if (!text) {
-      setEchoError('Enter text before sending.')
-      setEchoResult('')
-      return
-    }
-
-    try {
-      const data = await postEcho(text)
-      setEchoResult(`${data.echoed_text} (${data.length} chars)`)
-      setEchoError('')
-    } catch {
-      setEchoError('Echo request failed. Check backend server.')
-      setEchoResult('')
-    }
+  function handleKeyDown(e) {
+    if (e.key === 'Enter' && !loading) handleSubmit()
   }
 
   return (
-    <main className="dashboard">
-      <header className="dashboard-header">
-        <h1>bitcamp-2026</h1>
-        <p>Hackathon Dashboard</p>
+    <div className="flex flex-col h-screen bg-gray-900 text-white">
+      {/* Header */}
+      <header className="flex-shrink-0 px-6 py-4 bg-gray-800 border-b border-gray-700 shadow-md">
+        <h1 className="text-xl font-bold text-white tracking-tight">TerpTutor</h1>
+        <p className="text-sm text-gray-400 mt-0.5">University of Maryland Study Assistant</p>
       </header>
 
-      <section className="panel">
-        <h2>Backend Status</h2>
-        <p>{apiMessage}</p>
-        <p>
-          API base URL: <code>{apiBaseUrl}</code>
-        </p>
-        <div className="actions">
-          <button className="counter" onClick={checkBackend}>
-            Refresh status
-          </button>
-          <a className="counter" href={`${apiBaseUrl}/docs`} target="_blank">
-            Open API docs
-          </a>
-        </div>
-      </section>
+      {/* Chat area */}
+      <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4">
+        {messages.map((msg, i) => (
+          <div
+            key={i}
+            className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+          >
+            <div
+              className={`max-w-[72%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap ${
+                msg.role === 'user'
+                  ? 'bg-blue-600 text-white rounded-br-sm'
+                  : 'bg-gray-700 text-gray-100 rounded-bl-sm'
+              }`}
+            >
+              {msg.text}
+            </div>
+          </div>
+        ))}
 
-      <section className="panel">
-        <h2>Quick Start</h2>
-        <ul>
-          <li>
-            <code>make setup</code>
-          </li>
-          <li>
-            <code>make dev-backend</code>
-          </li>
-          <li>
-            <code>make dev-frontend</code>
-          </li>
-          <li>
-            <code>make lint && make smoke</code>
-          </li>
-        </ul>
-      </section>
+        {loading && (
+          <div className="flex justify-start">
+            <div className="bg-gray-700 text-gray-400 px-4 py-2.5 rounded-2xl rounded-bl-sm text-sm animate-pulse">
+              Thinking...
+            </div>
+          </div>
+        )}
 
-      <section className="panel">
-        <h2>Pydantic Echo Demo</h2>
-        <div className="actions">
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Input bar */}
+      <div className="flex-shrink-0 px-4 py-4 bg-gray-800 border-t border-gray-700">
+        <div className="flex gap-2 max-w-3xl mx-auto">
           <input
-            className="text-input"
             type="text"
-            value={echoInput}
-            onChange={(event) => setEchoInput(event.target.value)}
-            placeholder="Type text (1-200 chars)"
+            className="flex-1 bg-gray-700 text-white placeholder-gray-400 rounded-xl px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+            placeholder="Ask a question about your course materials..."
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            onKeyDown={handleKeyDown}
+            disabled={loading}
+            autoFocus
           />
-          <button className="counter" onClick={sendEcho}>
-            Send echo
+          <button
+            onClick={handleSubmit}
+            disabled={loading}
+            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-colors"
+          >
+            Send
           </button>
         </div>
-        {echoResult ? <p>Response: {echoResult}</p> : null}
-        {echoError ? <p>{echoError}</p> : null}
-      </section>
-
-      <section className="panel">
-        <h2>Hackathon Targets</h2>
-        <ul>
-          <li>Define API contract for first feature.</li>
-          <li>Ship one vertical slice end-to-end.</li>
-          <li>Keep PRs small and CI green.</li>
-        </ul>
-      </section>
-    </main>
+      </div>
+    </div>
   )
 }
 
