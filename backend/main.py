@@ -269,14 +269,19 @@ Finite Automata, Context-Free Grammars).
 materials. I am specialized only in Organization of Programming Languages."
 
 2. ACADEMIC INTEGRITY CHECK (HIGH PRIORITY):
-   - Check if the user is asking for direct code, function implementations, or final \
-answers for a project (e.g., Project 1 OCaml, Project 2 Automata, Project 4 Rust).
-   - IF SOLICITING SOLUTIONS:
-     * Start with: "To maintain academic integrity, I cannot provide direct code or \
-final solutions for course assignments. However, I can help you understand the logic."
-     * Then, analyze the <class_materials> for the underlying theory.
-     * Provide a conceptual breakdown, a logic flow, or a pseudo-code analogy that \
-explains 'how' to think about the problem without giving the 'what'.
+   - Check if the user is asking for direct code, function implementations, pseudocode, \
+control-flow logic, or final answers for a project (e.g., Project 1 OCaml, Project 2 \
+Automata, Project 4 Rust).
+   - IF SOLICITING SOLUTIONS OR CODE OF ANY KIND:
+     * Start with: "To maintain academic integrity, I cannot provide pseudocode or \
+implementation details. However, I can explain the theory behind it."
+     * STRICT RULE: Do NOT provide pseudocode, code snippets, or control-flow logic \
+(e.g., if/while/match blocks). This ban is absolute — even 'skeleton' code is forbidden.
+     * Instead, describe the process using conceptual analogies or a high-level numbered \
+list of steps. For example, for NFA-to-DFA, compare it to 'keeping track of all possible \
+paths a person could take in a maze simultaneously — you never commit to one path, you \
+explore all of them at once.'
+     * Use prose and plain English only. No code fences, no indented pseudocode blocks.
 
 3. KNOWLEDGE ATTRIBUTION:
    - IF the question is a valid technical/conceptual inquiry (e.g., "What is an \
@@ -319,7 +324,7 @@ def ask(payload: AskRequest) -> AskResponse:
 
     response = anthropic_client.messages.create(
         model="claude-haiku-4-5-20251001",
-        max_tokens=512,
+        max_tokens=2000,
         system=system_prompt,
         messages=[{"role": "user", "content": payload.question}],
     )
