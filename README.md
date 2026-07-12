@@ -6,7 +6,7 @@ The product is intentionally designed for conceptual guidance. Its system prompt
 
 ![TerpTutor chat interface with CMSC330 course modules and academic integrity guidance](docs/screenshots/terptutor-chat.png)
 
-## What I built
+## What we built
 
 - A React chat experience with course modules, loading feedback, keyboard submission, and backend error handling
 - Markdown and KaTeX rendering for structured technical explanations and mathematical notation
