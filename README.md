@@ -1,130 +1,127 @@
-# TerpTutor: Campus Intelligence MVP
+# TerpTutor
 
-## Disclaimer: Class resources have not been pushed to the public github, each user has to add their own resources 
+TerpTutor is an AI study assistant for the University of Maryland's CMSC330 course. It retrieves relevant material from public course resources and uses Claude to explain concepts in OCaml, Rust, automata, and programming language theory.
 
-**TerpTutor** is a campus-focused AI study assistant for the University of Maryland environment. The app combines a FastAPI backend with a React + Vite frontend and is built to provide conceptual guidance from course materials while avoiding direct answers that encourage academic dishonesty.
+The product is intentionally designed for conceptual guidance. Its system prompt refuses code and homework solutions so students can learn the material without bypassing the work.
 
-## Project structure
+![TerpTutor chat interface with CMSC330 course modules and academic integrity guidance](docs/screenshots/terptutor-chat.png)
 
-- `backend/` — FastAPI server implementing the TerpTutor API
-- `frontend/` — React + Vite user interface
-- `tests/` — backend test suite
-- `Makefile` — project commands for setup, development, build, and testing
+## What I built
 
-## Requirements
+- A React chat experience with course modules, loading feedback, keyboard submission, and backend error handling
+- Markdown and KaTeX rendering for structured technical explanations and mathematical notation
+- A FastAPI service that indexes public CMSC330 HTML pages and PDF slide decks at startup
+- A weighted retrieval pipeline that prioritizes lecture slides over general course pages
+- Anthropic API integration that grounds Claude's response in retrieved course context
+- Academic-integrity guardrails in both the interface and the model system prompt
+- Input validation, restricted local CORS origins, and automated API tests
 
-- macOS
-- Python 3.12 or 3.13 (recommended for compatibility with `pipenv`)
-- `pipenv`
-- Node.js 22.12+ (or 20.19+)
-- `npm`
+## Retrieval workflow
 
-## Setup
+```text
+Public CMSC330 website
+  |
+  +--> Lecture slide discovery
+  +--> Breadth-first page crawl
+  +--> HTML and PDF text extraction
+  |
+  v
+Weighted course content index
+  |
+  +--> Question tokenization
+  +--> Stop-word removal
+  +--> Keyword-based relevance scoring
+  +--> Top 4 context chunks, up to 3,000 characters each
+  |
+  v
+Claude response with academic-integrity instructions
+```
 
-From the repo root:
+Lecture slides receive a higher retrieval weight than general pages because they are usually the most direct source for a course concept. The final prompt combines the student's question, the retrieved context, and explicit instructions to teach the idea without producing assignment code.
+
+## Engineering highlights
+
+### Mixed-format ingestion
+
+The backend handles both web pages and PDF lecture materials. Beautiful Soup extracts HTML content, while PyMuPDF processes course PDFs before the text is normalized into searchable chunks.
+
+### Purpose-built safeguards
+
+Questions are limited to 500 characters, empty submissions are rejected, CORS is restricted to local frontend origins, and the model is told not to provide code or homework solutions. The UI repeats that boundary so expectations are clear before a student submits a question.
+
+### Technical response rendering
+
+Claude responses can include headings, lists, inline code, fenced code blocks, and mathematical notation. React Markdown and KaTeX render those responses into readable study material rather than plain chat text.
+
+## Technology stack
+
+| Area | Technologies |
+| --- | --- |
+| Frontend | React 19, Vite, Tailwind CSS |
+| Content rendering | React Markdown, KaTeX, Remark, Rehype |
+| Backend | Python 3.13, FastAPI, Uvicorn |
+| AI | Anthropic SDK |
+| Retrieval | Requests, Beautiful Soup, PyMuPDF |
+| Testing | pytest, HTTPX |
+
+## Run locally
+
+### Prerequisites
+
+- Python 3.12 or 3.13
+- Pipenv
+- Node.js 20.19 or newer
+- An Anthropic API key
+
+### Install dependencies
 
 ```bash
 make setup
 ```
 
-This runs:
-
-- `pipenv install --dev`
-- `npm ci --prefix frontend`
-
-If you do not have `pipenv`, install it with Homebrew:
-
-```bash
-brew install pipenv
-```
-
-If you do not have a compatible Node.js version, install or upgrade with Homebrew, `nvm`, or your preferred Node version manager.
-
-## Backend configuration
-
-The backend uses `dotenv` and the Anthropic SDK. Create a `.env` file in the repo root with your Anthropic credentials, for example:
+Create a `.env` file in the repository root:
 
 ```env
 ANTHROPIC_API_KEY=your_api_key_here
 ```
 
-Then start the backend server:
+### Start the application
+
+Run the backend:
 
 ```bash
 make dev-backend
 ```
 
-The backend runs at `http://127.0.0.1:8000`.
-
-## Frontend
-
-Start the frontend in a separate terminal:
+In a second terminal, run the frontend:
 
 ```bash
 make dev-frontend
 ```
 
-The frontend runs at `http://localhost:5173` and proxies requests to the backend at `http://127.0.0.1:8000` by default.
+Open [http://localhost:5173](http://localhost:5173).
 
-## Common commands
+No private course files are required. The backend indexes public CMSC330 resources from the configured course website when it starts.
 
-- `make dev` — prints development instructions
-- `make dev-backend` — start FastAPI backend with `uvicorn`
-- `make dev-frontend` — start Vite frontend
-- `make build` — build frontend for production
-- `make smoke` — run a backend compile check
-- `make test` — run backend tests
-
-## Troubleshooting
-
-### Node version error
-
-If you see a message like:
-
-> Vite requires Node.js version 20.19+ or 22.12+.
-
-Upgrade Node.js to a supported version, for example with `nvm` or Homebrew.
-
-### rolldown native binding error
-
-If the frontend fails with a `rolldown` native binding error, clean the install and reinstall dependencies:
+## Test and build
 
 ```bash
-rm -rf frontend/node_modules frontend/package-lock.json
-npm ci --prefix frontend
+make test
+make smoke
+make build
 ```
 
-### pipenv Python / pyexpat error
+The tests cover request validation, retrieval behavior, health checks, successful answers, and upstream Anthropic failures.
 
-If `pipenv install --dev` fails due to Python 3.14 / `pyexpat` issues, switch to a compatible Python version such as 3.12 and reinstall `pipenv`.
+## Repository layout
 
-## Custom resources and privacy
+```text
+backend/
+  main.py       Crawling, retrieval, prompt construction, and API routes
 
-The backend currently loads study content from the `NOTES` dictionary in `backend/main.py` and uses that text as the context for responses. To remove class-specific resources from Git and replace them with your own materials:
+frontend/
+  src/          React chat interface and styling
 
-1. Remove any existing private or class-specific content from `backend/main.py`.
-2. Create your own resource file outside version control, for example `backend/resources.json`, `backend/resources.yaml`, or a directory like `backend/resources/`.
-3. Load that file in `backend/main.py` and map it to `NOTES` before the retrieval logic.
-
-Example JSON loader:
-
-```python
-import json
-from pathlib import Path
-
-with open(Path(__file__).parent / "resources.json", "r", encoding="utf-8") as f:
-    NOTES = json.load(f)
+tests/          FastAPI and retrieval tests
+Makefile        Setup, development, build, and test commands
 ```
-
-If you prefer plain Python, you can also replace `NOTES` directly with your own topic keys and text values.
-
-### Keep private resources out of Git
-
-- Add your resource file or directory to `.gitignore` if it contains private material.
-- Do not commit class handouts, assignments, or copyrighted course resources.
-- Use the `.env` file for credentials only; keep actual training/context resources separate.
-
-## Notes
-
-- The backend exposes an `/ask` endpoint for question answering.
-- The frontend uses `VITE_API_BASE_URL` to determine the API host and defaults to `http://127.0.0.1:8000`.
